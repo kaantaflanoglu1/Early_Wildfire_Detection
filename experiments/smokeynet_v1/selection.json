@@ -1,0 +1,47 @@
+{
+  "manifest": "08699bf8323cd5e7cb7ee7d0d38fa58e01e2d207fbfdee19324ce96e6b46fa6f",
+  "config": {
+    "batch": 64,
+    "epochs": 40,
+    "patience": 6,
+    "lr": 0.0003,
+    "weight_decay": 0.0001
+  },
+  "device": "mps",
+  "torch": "2.15.0",
+  "runs": [
+    {
+      "seed": 17,
+      "epochs": 14,
+      "best_epoch": 8,
+      "val_ap": 0.7458413204443548,
+      "thresholds": {
+        "best_f1": 0.048000724762678144,
+        "fpr5": 0.9975235295295716
+      },
+      "seconds": 10.084632042009616
+    },
+    {
+      "seed": 42,
+      "epochs": 16,
+      "best_epoch": 10,
+      "val_ap": 0.6827059008520948,
+      "thresholds": {
+        "best_f1": 0.03046225441619754,
+        "fpr5": 0.9952922582626342
+      },
+      "seconds": 10.316981209005462
+    },
+    {
+      "seed": 73,
+      "epochs": 17,
+      "best_epoch": 11,
+      "val_ap": 0.7335140737181947,
+      "thresholds": {
+        "best_f1": 0.23244012586772445,
+        "fpr5": 0.9984572494029998
+      },
+      "seconds": 11.100311916990904
+    }
+  ]
+}
