@@ -8,7 +8,7 @@ import torchvision
 from PIL import Image
 from torch.utils.data import DataLoader, Dataset
 
-from early_wildfire_detection.manifest import load_manifest
+from early_wildfire_detection.manifest import SHA256, load_manifest
 from early_wildfire_detection.common import DATA, FEATURES, GRID_H, GRID_W, IMG_H, IMG_W, RESIZED, RUNS, TILE, device
 
 MEAN = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
@@ -61,24 +61,37 @@ def main():
     FEATURES.mkdir(parents=True, exist_ok=True)
     RUNS.mkdir(parents=True, exist_ok=True)
     t_start = time.time()
-    for seq, g in df.groupby("sequence_id", sort=True):
-        dst = FEATURES / f"{seq}.npy"
-        if dst.exists():
-            continue
-        g = g.sort_values("frame_idx")
-        feats = np.zeros((len(g), GRID_H * GRID_W, 512), dtype=np.float16)
-        loader = DataLoader(Frames(g, not args.no_save_resized), batch_size=args.batch,
-                            num_workers=args.workers, persistent_workers=False)
-        with torch.no_grad():
-            for tiles, idx in loader:
-                b = tiles.shape[0]
-                f = model(tiles.flatten(0, 1).to(dev)).view(b, GRID_H * GRID_W, 512)
-                feats[idx.numpy()] = f.float().cpu().numpy().astype(np.float16)
-        np.save(dst, feats)
-        print(f"{seq}: {feats.shape}")
+    # Keep one loader alive across sequences. Write each sequence atomically
+    # as soon as the last frame in its contiguous range has been processed.
+    pending = df[~df.sequence_id.isin(p.stem for p in FEATURES.glob("*.npy"))]
+    pending = pending.sort_values(["split", "sequence_id", "frame_idx"],
+                                  key=lambda x: x.map({"train": 0, "val": 1, "test": 2})
+                                  if x.name == "split" else x).reset_index(drop=True)
+    groups = iter(pending.groupby("sequence_id", sort=False))
+    current = next(groups, None)
+    feats = np.empty((len(pending), GRID_H * GRID_W, 512), dtype=np.float16)
+    loader = DataLoader(Frames(pending, not args.no_save_resized), batch_size=args.batch,
+                        num_workers=args.workers)
+    with torch.no_grad():
+        for tiles, idx in loader:
+            f = model(tiles.flatten(0, 1).to(dev)).view(len(idx), GRID_H * GRID_W, 512)
+            feats[idx.numpy()] = f.float().cpu().numpy().astype(np.float16)
+            while current is not None and current[1].index[-1] <= idx[-1].item():
+                seq, g = current
+                dst = FEATURES / f"{seq}.npy"
+                tmp = dst.with_suffix(".part")
+                with tmp.open("wb") as handle:
+                    np.save(handle, feats[g.index])
+                tmp.replace(dst)
+                print(f"{seq}: {g.index[-1]+1}/{len(pending)} frames", flush=True)
+                current = next(groups, None)
+    if pending.empty:
+        print("All feature files already exist.")
+        return
     elapsed = time.time() - t_start
     (RUNS / "feature_extraction.json").write_text(json.dumps(
-        {"device": str(dev), "seconds": round(elapsed, 1), "frames": int(len(df)),
+        {"device": str(dev), "seconds": round(elapsed, 1), "frames": len(pending), "manifest": SHA256,
+         "batch": args.batch, "workers": args.workers,
          "image_size": [IMG_W, IMG_H], "tiles": GRID_H * GRID_W, "pretrained": not args.no_pretrained}, indent=2))
     print(f"done in {elapsed / 60:.1f} min on {dev}")
 

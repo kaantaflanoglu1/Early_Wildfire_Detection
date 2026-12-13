@@ -1,4 +1,5 @@
 import argparse
+from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")
@@ -13,25 +14,32 @@ from early_wildfire_detection.metrics import (best_f1_threshold, delay_summary, 
                          frame_metrics, sequence_delays)
 
 NAMES = {"opencv": "OpenCV baseline", "resnet34_single": "ResNet-34 (single frame)",
-         "resnet34_lstm": "ResNet-34 + LSTM (temporal)"}
-COLORS = {"opencv": "#8a8a8a", "resnet34_single": "#3b6fb6", "resnet34_lstm": "#d1603d"}
+         "resnet34_lstm": "ResNet-34 + LSTM (temporal)",
+         "smokeynet_24": "SmokeyNet adaptation (24 tiles)"}
+COLORS = {"opencv": "#8a8a8a", "resnet34_single": "#3b6fb6", "resnet34_lstm": "#d1603d",
+          "smokeynet_24": "#00786b"}
 METRICS = ["precision", "recall", "f1", "fpr", "delay_mean", "delay_median", "within_5min", "missed"]
 
 
-def load_preds():
-    files = sorted(RUNS.glob("preds_*.csv"))
+def load_preds(directory=None):
+    directory = RUNS if directory is None else directory
+    files = sorted(directory.glob("preds_*.csv"))
     if not files:
-        raise FileNotFoundError(f"No preds_*.csv files in {RUNS}")
+        raise FileNotFoundError(f"No preds_*.csv files in {directory}")
     manifest = load_manifest()
     expected = manifest[manifest.split.isin(["val", "test"]) & (manifest.has_prev == 1)]
     expected = expected.set_index("path").sort_index()
-    df = pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
+    df = pd.concat([pd.read_csv(f, converters={"score": float}) for f in files], ignore_index=True)
     missing = (set(manifest.columns) | {"method", "seed", "score"}) - set(df.columns)
     if missing:
         raise ValueError(f"Missing prediction columns: {sorted(missing)}")
     if df.empty or df[["method", "seed", "path"]].isna().any().any():
         raise ValueError("Missing prediction keys")
+    # The shared CSV uses the team's shorter name for the same 24-tile run.
+    df["method"] = df.method.replace({"smokeynet": "smokeynet_24"})
     for (m, s), g in df.groupby(["method", "seed"]):
+        if m not in NAMES:
+            raise ValueError(f"Unknown method: {m}")
         actual = g.set_index("path").sort_index()
         if not actual.index.equals(expected.index):
             raise ValueError(f"{m} seed {s}: expected exactly one prediction per team_v1 validation/test pair")
@@ -153,18 +161,26 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--budget", type=float, default=0.05)
     ap.add_argument("--timeline", default=None)
+    ap.add_argument("--predictions-dir", type=Path, default=RUNS)
+    ap.add_argument("--metrics-only", action="store_true", help="Skip figures and JPEG loading")
     args = ap.parse_args()
 
     RESULTS.mkdir(exist_ok=True)
-    df = load_preds()
+    df = load_preds(args.predictions_dir)
     per_seed, seq_tables = evaluate(df, args.budget)
     per_seed.to_csv(RESULTS / "results_per_seed.csv", index=False)
+    pd.concat([
+        event_delays(table).assign(method=method, seed=seed, operating_point=op)
+        for (method, seed, op), table in seq_tables.items()
+    ], ignore_index=True).to_csv(RESULTS / "event_delays.csv", index=False)
     table = aggregate(per_seed)
     table.to_csv(RESULTS / "results_table.csv", index=False)
     md = ["| " + " | ".join(table.columns) + " |", "|" + "---|" * len(table.columns)]
     md += ["| " + " | ".join(str(v) for v in r) + " |" for r in table.itertuples(index=False)]
     (RESULTS / "results_table.md").write_text("\n".join(md))
     print(table.to_string(index=False))
+    if args.metrics_only:
+        return
 
     thr_f1 = {(r.method, r.seed): r.threshold for r in per_seed[per_seed.operating_point == "best_f1"].itertuples()}
     test = df[df.split == "test"]
