@@ -1,9 +1,7 @@
 import argparse
 import json
 import random
-import sys
 import time
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -12,8 +10,8 @@ import torch.nn as nn
 from sklearn.metrics import average_precision_score
 from torch.utils.data import DataLoader, Dataset
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from src.common import DATA, FEATURES, GRID_H, GRID_W, RUNS, SEEDS
+from early_wildfire_detection.manifest import load_manifest
+from early_wildfire_detection.common import FEATURES, GRID_H, GRID_W, RUNS, SEEDS
 
 
 class Pairs(Dataset):
@@ -119,7 +117,8 @@ def train_one(name, temporal, seed, data, feats, args, dev):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--models", nargs="+", default=["resnet34_single", "resnet34_lstm"])
+    ap.add_argument("--models", nargs="+", choices=["resnet34_single", "resnet34_lstm"],
+                    default=["resnet34_single", "resnet34_lstm"])
     ap.add_argument("--seeds", nargs="+", type=int, default=SEEDS)
     ap.add_argument("--epochs", type=int, default=40)
     ap.add_argument("--patience", type=int, default=6)
@@ -129,7 +128,7 @@ def main():
     args = ap.parse_args()
 
     dev = torch.device(args.device)
-    df = pd.read_csv(DATA / "manifest.csv")
+    df = load_manifest()
     data = df[df.has_prev == 1].reset_index(drop=True)
     feats = {s: np.load(FEATURES / f"{s}.npy") for s in data.sequence_id.unique()}
     RUNS.mkdir(exist_ok=True)

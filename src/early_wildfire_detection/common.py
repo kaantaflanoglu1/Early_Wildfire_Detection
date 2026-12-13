@@ -1,9 +1,7 @@
 import re
 from pathlib import Path
 
-import torch
-
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 RAW = DATA / "raw"
 RESIZED = DATA / "resized"
@@ -47,6 +45,8 @@ def parse_file(name):
 
 
 def device():
+    import torch
+
     if torch.backends.mps.is_available():
         return torch.device("mps")
     if torch.cuda.is_available():

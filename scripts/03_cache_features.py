@@ -1,18 +1,15 @@
 import argparse
 import json
-import sys
 import time
-from pathlib import Path
 
 import numpy as np
-import pandas as pd
 import torch
 import torchvision
 from PIL import Image
 from torch.utils.data import DataLoader, Dataset
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from src.common import DATA, FEATURES, GRID_H, GRID_W, IMG_H, IMG_W, RESIZED, RUNS, TILE, device
+from early_wildfire_detection.manifest import load_manifest
+from early_wildfire_detection.common import DATA, FEATURES, GRID_H, GRID_W, IMG_H, IMG_W, RESIZED, RUNS, TILE, device
 
 MEAN = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
 STD = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
@@ -58,7 +55,7 @@ def main():
     ap.add_argument("--no-save-resized", action="store_true")
     args = ap.parse_args()
 
-    df = pd.read_csv(DATA / "manifest.csv")
+    df = load_manifest()
     dev = device()
     model = backbone(not args.no_pretrained).to(dev)
     FEATURES.mkdir(parents=True, exist_ok=True)

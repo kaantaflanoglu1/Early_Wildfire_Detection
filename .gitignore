@@ -14,3 +14,11 @@ wheels/
 .DS_Store
 .ipynb_checkpoints/
 /data/raw/
+/data/features/
+/data/resized/
+/data/tmp/
+/runs/
+/results/
+*.pt
+*.pth
+*.ckpt

@@ -1,0 +1,2 @@
+# Preserve the original team export and its SHA-256 on all platforms.
+data/splits/team_v1/*.csv -text

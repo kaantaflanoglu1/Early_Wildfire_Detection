@@ -1,6 +1,4 @@
 import argparse
-import sys
-from pathlib import Path
 
 import matplotlib
 matplotlib.use("Agg")
@@ -9,9 +7,9 @@ import numpy as np
 import pandas as pd
 from PIL import Image
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from src.common import DATA, RESIZED, RESULTS, RUNS
-from src.metrics import (best_f1_threshold, delay_summary, event_delays, fpr_budget_threshold,
+from early_wildfire_detection.manifest import load_manifest
+from early_wildfire_detection.common import DATA, RESIZED, RESULTS, RUNS
+from early_wildfire_detection.metrics import (best_f1_threshold, delay_summary, event_delays, fpr_budget_threshold,
                          frame_metrics, sequence_delays)
 
 NAMES = {"opencv": "OpenCV baseline", "resnet34_single": "ResNet-34 (single frame)",
@@ -22,12 +20,27 @@ METRICS = ["precision", "recall", "f1", "fpr", "delay_mean", "delay_median", "wi
 
 def load_preds():
     files = sorted(RUNS.glob("preds_*.csv"))
+    if not files:
+        raise FileNotFoundError(f"No preds_*.csv files in {RUNS}")
+    manifest = load_manifest()
+    expected = manifest[manifest.split.isin(["val", "test"]) & (manifest.has_prev == 1)]
+    expected = expected.set_index("path").sort_index()
     df = pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
-    common = None
+    missing = (set(manifest.columns) | {"method", "seed", "score"}) - set(df.columns)
+    if missing:
+        raise ValueError(f"Missing prediction columns: {sorted(missing)}")
+    if df.empty or df[["method", "seed", "path"]].isna().any().any():
+        raise ValueError("Missing prediction keys")
     for (m, s), g in df.groupby(["method", "seed"]):
-        k = set(g.path)
-        common = k if common is None else common & k
-    return df[df.path.isin(common)]
+        actual = g.set_index("path").sort_index()
+        if not actual.index.equals(expected.index):
+            raise ValueError(f"{m} seed {s}: expected exactly one prediction per team_v1 validation/test pair")
+        for field in expected.columns:
+            if not actual[field].equals(expected[field]):
+                raise ValueError(f"{m} seed {s}: team_v1 mismatch in {field}")
+        if not np.isfinite(g.score).all():
+            raise ValueError(f"{m} seed {s}: invalid score")
+    return df
 
 
 def evaluate(df, budget):

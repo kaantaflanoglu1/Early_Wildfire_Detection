@@ -1,14 +1,13 @@
 import argparse
 import random
-import sys
-from pathlib import Path
+import re
 
 import numpy as np
 import pandas as pd
 from PIL import Image
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from src.common import DATA, MAX_GAP_S, RAW, parse_file, parse_sequence
+from early_wildfire_detection.manifest import SPLIT_DIR, load_manifest, readable_jpeg
+from early_wildfire_detection.common import DATA, MAX_GAP_S, RAW, parse_file, parse_sequence
 
 
 def image_stats(path):
@@ -113,24 +112,15 @@ def add_pairs(df):
     return df
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--verify", action="store_true")
-    args = ap.parse_args()
-
-    df, excluded = scan(args.verify)
-    split_of, n_groups = assign_splits(df, {"train": 0.70, "val": 0.15, "test": 0.15}, args.seed)
-    df["split"] = df.sequence_id.map(split_of)
-    df = add_pairs(df)
-
+def summarize(df):
     checks = []
     for a, b in [("train", "val"), ("train", "test"), ("val", "test")]:
         for key in ["camera_id", "event_id"]:
             inter = set(df[df.split == a][key]) & set(df[df.split == b][key])
             checks.append({"pair": f"{a}-{b}", "key": key, "overlap": len(inter)})
     checks = pd.DataFrame(checks)
-    assert checks.overlap.sum() == 0, checks
+    if checks.overlap.sum():
+        raise ValueError(f"Camera/event leakage detected: {checks}")
 
     summary = df.groupby("split").agg(
         sequences=("sequence_id", "nunique"), cameras=("camera_id", "nunique"),
@@ -140,10 +130,57 @@ def main():
     summary["negative"] = summary.frames - summary.positive
     summary["seq_share"] = (summary.sequences / summary.sequences.sum()).round(3)
 
-    df.to_csv(DATA / "manifest.csv", index=False)
-    summary.to_csv(DATA / "split_summary.csv")
-    checks.to_csv(DATA / "leakage_checks.csv", index=False)
-    excluded.to_csv(DATA / "excluded.csv", index=False)
+    return summary, checks
+
+
+def verify_team_split(verify_images):
+    df = load_manifest()
+    summary, checks = summarize(df)
+    pd.testing.assert_frame_equal(summary, pd.read_csv(SPLIT_DIR / "split_summary.csv", index_col=0))
+    pd.testing.assert_frame_equal(checks, pd.read_csv(SPLIT_DIR / "leakage_checks.csv"))
+    if not df.path.is_unique or df.groupby("sequence_id").split.nunique().max() != 1:
+        raise ValueError("Repeated frame path or sequence shared across splits")
+    if not (df.label == (df.offset_s >= 0)).all() or not (df.t0 == df.timestamp - df.offset_s).all():
+        raise ValueError("Unexpected frame label or onset")
+    expected = add_pairs(df)
+    for key in ("path", "frame_idx", "gap_s", "has_prev"):
+        pd.testing.assert_series_equal(df[key], expected[key])
+    pd.testing.assert_series_equal(df.prev_path.fillna(""), expected.prev_path)
+    print("team_v1 SHA-256, splits, labels and pairs OK")
+    print(summary.to_string())
+    if verify_images:
+        bad = [p for p in df.path if not readable_jpeg(DATA / p)]
+        if bad:
+            raise SystemExit(f"{len(bad)} missing or unreadable JPEGs, first paths: {bad[:5]}")
+        print(f"Decoded all {len(df)} JPEGs")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Check team_v1 read-only or explicitly create a separate split.")
+    ap.add_argument("--new-split", metavar="NAME", help="Create a new directory under data/splits from all raw sequences")
+    ap.add_argument("--seed", type=int, help="Only used with --new-split")
+    ap.add_argument("--verify", action="store_true", help="Also check image files")
+    args = ap.parse_args()
+    if args.new_split is None:
+        if args.seed is not None:
+            ap.error("--seed requires --new-split")
+        verify_team_split(args.verify)
+        return
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", args.new_split) or args.new_split.lower() == "team_v1":
+        ap.error("Choose a new split name. team_v1 is reserved.")
+    output = SPLIT_DIR.parent / args.new_split
+    if output.exists():
+        ap.error(f"Refusing to overwrite {output}")
+    df, excluded = scan(args.verify)
+    split_of, n_groups = assign_splits(df, {"train": 0.70, "val": 0.15, "test": 0.15}, args.seed or 0)
+    df["split"] = df.sequence_id.map(split_of)
+    df = add_pairs(df)
+    summary, checks = summarize(df)
+    output.mkdir()
+    df.to_csv(output / "manifest.csv", index=False)
+    summary.to_csv(output / "split_summary.csv")
+    checks.to_csv(output / "leakage_checks.csv", index=False)
+    excluded.to_csv(output / "excluded.csv", index=False)
     print(summary.to_string())
     print(f"\nlinked groups: {n_groups}, excluded entries: {len(excluded)}, dropped pairs (gap>{MAX_GAP_S}s or first frame): {int((df.has_prev == 0).sum())}")
     print(checks.to_string(index=False))

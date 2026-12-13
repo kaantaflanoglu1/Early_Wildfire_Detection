@@ -1,16 +1,15 @@
+import argparse
 import itertools
 import json
-import sys
 import time
-from pathlib import Path
 
 import cv2
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from src.common import DATA, RESIZED, RUNS
-from src.metrics import best_f1_threshold, frame_metrics
+from early_wildfire_detection.manifest import load_manifest
+from early_wildfire_detection.common import DATA, RESIZED, RUNS
+from early_wildfire_detection.metrics import best_f1_threshold, frame_metrics
 
 SCALE = 0.5
 GRID = {"diff_t": [6, 10, 16, 24], "sat_max": [50, 80, 110], "v_min": [90, 130]}
@@ -58,7 +57,8 @@ def run(df, params_list):
 
 
 def main():
-    df = pd.read_csv(DATA / "manifest.csv")
+    argparse.ArgumentParser(description="Tune OpenCV on validation and score test frames.").parse_args()
+    df = load_manifest()
     df = df[(df.has_prev == 1) & df.split.isin(["val", "test"])].reset_index(drop=True)
     params_list = [dict(zip(GRID, v)) for v in itertools.product(*GRID.values())]
 
