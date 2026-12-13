@@ -1,0 +1,4 @@
+split,sequences,cameras,events,frames,positive,evaluable_pairs,negative,seq_share
+train,52,51,44,4163,2108,4079,2055,0.703
+val,11,10,10,839,427,779,412,0.149
+test,11,11,9,864,438,829,426,0.149

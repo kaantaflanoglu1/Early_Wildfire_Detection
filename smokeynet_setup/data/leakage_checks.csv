@@ -1,0 +1,7 @@
+pair,key,overlap
+train-val,camera_id,0
+train-val,event_id,0
+train-test,camera_id,0
+train-test,event_id,0
+val-test,camera_id,0
+val-test,event_id,0
